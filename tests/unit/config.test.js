@@ -23,6 +23,15 @@ test('the demo set has one curated article per domain', () => {
   assert.equal(c.demo.articles.length, domains.size);
 });
 
+test('the offline snapshot holds the demo set plus the README examples, all curated titles', () => {
+  const c = parseProjectConfig(base());
+  const curated = new Set(JSON.parse(fs.readFileSync(resolvePath('data/articles.json'), 'utf8')).map((a) => a.title));
+  assert.deepEqual(c.snapshot.articles.slice(0, c.demo.articles.length), [...c.demo.articles]);
+  assert.ok(c.snapshot.articles.includes('Thermochemistry') && c.snapshot.articles.includes('Albert Einstein'));
+  assert.ok(c.snapshot.articles.every((t) => curated.has(t)), 'every snapshot title is in data/articles.json');
+  assert.equal(new Set(c.snapshot.articles).size, c.snapshot.articles.length, 'no duplicates');
+});
+
 test('invalid windows are rejected', () => {
   const bad = (mut) => { const raw = base(); mut(raw); return () => parseProjectConfig(raw); };
   assert.throws(bad((r) => { r.dataset.window.start = '2021-09-22'; }), ConfigError);

@@ -1,0 +1,142 @@
+{
+  "$comment": "Written by `npm run snapshot -- --create`. `--load` restores the dump and fails unless the restored database has exactly this fingerprint.",
+  "dump": "demo.sql.gz",
+  "dumpBytes": 5070511,
+  "command": "mariadb-dump --dump-history --single-transaction --skip-dump-date --hex-blob <database> | gzip",
+  "mariadb": "13.0.2-MariaDB-ubu2604",
+  "articles": [
+    "Albert Einstein",
+    "Crystallography",
+    "Database",
+    "Event horizon",
+    "Immunology",
+    "Nuclear physics",
+    "Probability theory",
+    "Quantum chemistry",
+    "Structural engineering",
+    "Systems science",
+    "Thermochemistry",
+    "Volcanology"
+  ],
+  "revisions": 2907,
+  "history": {
+    "versionedTables": [
+      "articles",
+      "article_history",
+      "article_sync_state",
+      "page_mirror"
+    ],
+    "rowVersions": 6122,
+    "historyRows": 2991
+  },
+  "fingerprint": {
+    "articles": {
+      "versioned": true,
+      "periods": "SYSTEM_TIME",
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 200,
+      "current": 200,
+      "checksum": "7800005042677684600"
+    },
+    "article_history": {
+      "versioned": true,
+      "periods": "SYSTEM_TIME,valid_period",
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 2955,
+      "current": 2907,
+      "checksum": "16056207789468206611"
+    },
+    "article_sync_state": {
+      "versioned": true,
+      "periods": "SYSTEM_TIME",
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 60,
+      "current": 12,
+      "checksum": "16420862088697023064"
+    },
+    "content_chunks": {
+      "versioned": false,
+      "periods": null,
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 101,
+      "current": 101,
+      "checksum": "9592931309705594676"
+    },
+    "domains": {
+      "versioned": false,
+      "periods": null,
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 10,
+      "current": 10,
+      "checksum": "15929909537958408059"
+    },
+    "ingestion_runs": {
+      "versioned": false,
+      "periods": null,
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 1,
+      "current": 1,
+      "checksum": "11976999926054029092"
+    },
+    "mirror_replays": {
+      "versioned": false,
+      "periods": null,
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 1,
+      "current": 1,
+      "checksum": "11616996418900545810"
+    },
+    "page_mirror": {
+      "versioned": true,
+      "periods": "SYSTEM_TIME",
+      "partitions": 7,
+      "partitionMethod": "SYSTEM_TIME",
+      "rows": 2907,
+      "current": 12,
+      "checksum": "12531824205878397456"
+    },
+    "revisions": {
+      "versioned": false,
+      "periods": null,
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 2907,
+      "current": 2907,
+      "checksum": "15682780179954487451"
+    },
+    "revision_texts": {
+      "versioned": false,
+      "periods": null,
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 2623,
+      "current": 2623,
+      "checksum": "17324032491713867033"
+    },
+    "schema_migrations": {
+      "versioned": false,
+      "periods": null,
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 3,
+      "current": 3,
+      "checksum": "14773324570663457088"
+    },
+    "sync_checkpoints": {
+      "versioned": false,
+      "periods": null,
+      "partitions": 0,
+      "partitionMethod": null,
+      "rows": 5,
+      "current": 5,
+      "checksum": "1142301721438203187"
+    }
+  }
+}

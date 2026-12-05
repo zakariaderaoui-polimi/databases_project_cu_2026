@@ -1,8 +1,9 @@
 # MariaDB 13.0.2: verified behaviour and constraints
 
 Everything below was observed on `mariadb:13.0.2` (`13.0.2-MariaDB-ubu2604`, aarch64) while building this
-project. Most items are covered by an automated test in `tests/integration/schema.test.js`; the others are
-noted as "observed".
+project. Most items are covered by an automated test: the numbered items in `tests/integration/schema.test.js`,
+X1–X9 in `tests/integration/explore.test.js`, D1–D3 in `tests/integration/snapshot.test.js`, and D4–D5 by
+`npm run experiment:dump-history` in CI. The others are noted as "observed".
 
 ## Temporal features
 
@@ -60,3 +61,42 @@ statement with its result, and checks each claim; `tests/integration/explore.tes
   benchmark reports file sizes only when run with such an account and otherwise falls back to
   `information_schema.TABLES` estimates.
 * Named locks (`GET_LOCK`) are server-wide; the ingestion lock is therefore scoped by `DATABASE()`.
+
+## Backup and restore of history (`mariadb-dump --dump-history`)
+
+A system-versioned table keeps its history as server state, so the backup tool decides whether that history
+survives. Tested with `mariadb-dump` 13.0.2 from the same image. The items marked *test* are asserted in
+`tests/integration/snapshot.test.js`. The `secure_timestamp` rows (D4, D5) come from `npm run experiment:dump-history`
+([`scripts/experiment-dump-history.sh`](../scripts/experiment-dump-history.sh)), which starts one throw-away
+container per mode and prints the table below.
+
+| # | Behaviour on 13.0.2 | Consequence | Test |
+|---|---|---|---|
+| D1 | `mariadb-dump --dump-history` writes every row version with its original `row_start`/`row_end`, and wraps each table's `INSERT`s in `SET system_versioning_insert_history = 1`. After a restore into an empty database, every table matches the original: row count and a checksum over all columns, read `FOR SYSTEM_TIME ALL`. The `PERIOD`s, `WITHOUT OVERLAPS` and `PARTITION BY SYSTEM_TIME … AUTO` (with its current partition count) come back too. | History can be backed up and moved to another server to the microsecond. It is how this repository ships its offline demo data (`data/snapshot/`). | test |
+| D2 | A dump **without** `--dump-history` (the default) contains only current rows. On restore they all get `row_start` = the restore time: the history is gone, `AS OF` any earlier instant returns nothing, and the `SYSTEM_TIME` history partitions are empty. Nothing warns about it. Non-versioned tables are unaffected. | An ordinary nightly `mariadb-dump` silently discards all system history. Backups of versioned tables must use `--dump-history` (or a physical backup). | test |
+| D3 | `--dump-history` refuses transaction-precise tables: `Cannot use --dump-history for table … with transaction-precise history`, exit code 6, and no dump at all. Their `trx_id`s only make sense alongside `mysql.transaction_registry`, which is not dumped. | Another reason (after X2: no partitioning) to prefer TIMESTAMP versioning when history has to be operated. | test |
+| D4 | Restoring history is subject to `secure_timestamp`, like `SET timestamp`. `NO`: any user with `INSERT` can restore it (and so write any history). `SUPER`: needs `SUPER` or `BINLOG REPLAY`. `REPLICATION`: needs `BINLOG REPLAY`, which root has. `YES`: **nobody can, not even root** (error 1290). | The hardened setting recommended for audit trails (`YES`) makes `--dump-history` backups unrestorable. To restore one, a server must run temporarily with `SUPER`/`REPLICATION`, and the restoring account needs `BINLOG REPLAY`. Plan this before the disaster. | experiment script |
+| D5 | When the restore is refused (D4), the `mariadb` client stops at the first history `INSERT`. The tables created before that point are left behind, empty or partly loaded. | Check the restored database instead of trusting the restore: `npm run snapshot -- --load` starts from an empty database and compares the result with the fingerprint recorded at dump time. | experiment script |
+| D6 | Under `secure_timestamp = NO`, `--dump-history` plus a hand-edited dump lets an ordinary user write arbitrary history. This is the same trust boundary as finding 13. | A history backup is only as trustworthy as the server setting it is restored under. | follows from D1 and D4 |
+
+Output of `npm run experiment:dump-history` (restoring `data/snapshot/demo.sql.gz`; `app` has `ALL` on the
+database; `app+BR` is the same user after `GRANT BINLOG REPLAY ON *.*`):
+
+```text
+secure_ts    | user   | restore of the --dump-history snapshot
+-------------+--------+--------------------------------------------------------------
+NO           | app    | ok, 2907 row versions in page_mirror
+NO           | root   | ok, 2907 row versions in page_mirror
+SUPER        | app    | FAILED: ERROR 1227 (42000) at line 51: Access denied; you need (at least one of) the SUPER, BINLOG REPLAY privilege(s) [1 table(s) left behind]
+SUPER        | root   | ok, 2907 row versions in page_mirror
+SUPER        | app+BR | ok, 2907 row versions in page_mirror
+REPLICATION  | app    | FAILED: ERROR 1227 (42000) at line 51: Access denied; you need (at least one of) the BINLOG REPLAY privilege(s) for th [1 table(s) left behind]
+REPLICATION  | root   | ok, 2907 row versions in page_mirror
+REPLICATION  | app+BR | ok, 2907 row versions in page_mirror
+YES          | app    | FAILED: ERROR 1290 (HY000) at line 51: The MariaDB server is running with the --secure-timestamp=YES option so it cann [1 table(s) left behind]
+YES          | root   | FAILED: ERROR 1290 (HY000) at line 51: The MariaDB server is running with the --secure-timestamp=YES option so it cann [1 table(s) left behind]
+
+All outcomes match docs/mariadb-13-findings.md (D4, D5).
+```
+
+The script exits non-zero if any outcome changes, and CI runs it on every push.

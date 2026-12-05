@@ -39,6 +39,10 @@
     "$comment": "Articles ingested by `npm run demo`: one moderately edited article per domain (~1,100 revisions, ~35 MB of wikitext to download), so the demo finishes in minutes. Must be titles from data/articles.json.",
     "articles": ["Nuclear physics", "Database", "Quantum chemistry", "Immunology", "Probability theory", "Event horizon", "Volcanology", "Structural engineering", "Crystallography", "Systems science"]
   },
+  "snapshot": {
+    "$comment": "Articles in the offline snapshot (data/snapshot/, `npm run demo -- --offline`): the demo set plus the two articles the README's worked examples and screenshots use, ingested in one run so that sync checkpoints match the README. Re-pin with `npm run snapshot -- --create`.",
+    "extraArticles": ["Thermochemistry", "Albert Einstein"]
+  },
   "diff": {
     "maxInputBytes": 2000000
   }

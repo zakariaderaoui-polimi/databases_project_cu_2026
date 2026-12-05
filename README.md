@@ -43,6 +43,11 @@ numbers measured on the real dataset.
 > 7. **Two documentation errors, found by running the documented statements:** resetting `system_versioning_asof` with
 >    the quoted `'DEFAULT'` fails (error 1231) and leaves the session silently in the past; `TRUNCATE` does not drop
 >    history, it is refused (error 4137) ([§7](#beyond-the-time-machine-npm-run-explore)).
+> 8. **A default `mariadb-dump` silently throws the history away. `--dump-history` keeps it, but a hardened server
+>    cannot restore it.** With `--dump-history` the round trip is identical to the microsecond (checksummed `FOR SYSTEM_TIME ALL`).
+>    Without the flag, every row is re-stamped with the restore time. Under `secure_timestamp = YES` not even root can restore
+>    the history (error 1290), and a refused restore leaves half-created tables behind. The offline demo data is shipped this way
+>    ([§9.1](#91-backups-the-history-travels-only-with---dump-history)).
 
 ---
 
@@ -75,7 +80,8 @@ Deeper documents: [`docs/temporal-model.md`](docs/temporal-model.md) ·
 
 ## 1. Quick start
 
-Requirements: Docker (Compose v2), Node.js ≥ 20.11, internet access to `en.wikipedia.org`, about 1.5 GB of free disk (images ≈ 0.8 GB, database volume ≈ 0.5 GB).
+Requirements: Docker (Compose v2), Node.js ≥ 20.11, internet access to `en.wikipedia.org` (not needed with
+`--offline`), about 1.5 GB of free disk (images ≈ 0.8 GB, database volume ≈ 0.5 GB).
 
 **One command** (after `git clone` and `npm install`):
 
@@ -93,6 +99,14 @@ which 3.4 min were spent downloading 1,097 revisions (133 API requests, 32.8 MB 
 Validation passed, and application time and replayed system time agreed on all 800 probes. Re-running it took
 29 s and changed nothing (0 revisions fetched, catalogue unchanged), because every step is idempotent.
 `npm run demo -- --limit=25` ingests the first 25 curated articles instead.
+
+**Offline, with pinned data:** `npm run demo -- --offline` needs no access to Wikipedia. Instead of downloading,
+it restores the demo set, plus *Thermochemistry* and *Albert Einstein* used by the examples in §5 and the screenshots,
+from [`data/snapshot/`](data/snapshot/), a `mariadb-dump --dump-history` dump that
+carries MariaDB's own system history. It then checks that every table, history included, matches the fingerprint
+recorded when the dump was made (see [§9.1](#91-backups-the-history-travels-only-with---dump-history)). From a
+clean copy: **37 s** end to end, validation passed, and every reader gets the same data, history included. Re-running it keeps
+the existing database.
 
 Then try **`npm run explore`**: a self-checking walkthrough of the temporal features the app itself does not need
 (transaction-precise history, `WITHOUT SYSTEM VERSIONING`, `system_versioning_asof`, `UPDATE … FOR PORTION OF`,
@@ -132,7 +146,9 @@ docker compose up -d --build app         # web app on http://localhost:3000
 
 | Command | Purpose |
 |---|---|
-| `npm run demo [-- --limit=N]` | everything above, end to end, for the demo set (or the first N articles) |
+| `npm run demo [-- --limit=N \| --offline]` | everything above, end to end, for the demo set (or the first N articles, or the pinned snapshot without network) |
+| `npm run snapshot -- --load [--replace] \| --create` | restore + verify the pinned `--dump-history` snapshot, or re-pin it (§9.1) |
+| `npm run experiment:dump-history` | who can restore history under each `secure_timestamp` mode (throw-away containers) |
 | `npm run explore [-- --only=trx-precise,…]` | self-checking experiments on the wider temporal feature set |
 | `npm run setup-env` | create `.env` with random passwords |
 | `npm run resolve-articles` | resolve curated titles → `data/articles.resolved.json` |
@@ -343,7 +359,8 @@ If history were reconstructed from system time (one row per article, updated dur
 return **nothing**, because nothing was stored in 2023. System time is the history of the *database*. Wikipedia's
 history must therefore be stored as **application time**, taken from Wikipedia's own timestamps.
 
-A real example from this database:
+A real example from this database (*Albert Einstein* is in the offline snapshot, so `npm run demo -- --offline`
+reproduces it; your copy shows the `row_start` of the run that built the snapshot):
 
 ```text
 -- Albert Einstein, baseline revision (saved before the window, imported by run #1)
@@ -367,7 +384,7 @@ WHERE h.article_id = ? AND h.valid_from <= ? AND h.valid_to > ?;  -- T: Wikipedi
 ```
 
 In the UI, the "Database knowledge" selector on every as-of page shows this. Example (real data,
-*Thermochemistry*, T = 2023-06-01): with the knowledge of sync #1 the database answered revision
+*Thermochemistry*, T = 2023-06-01, also in the offline snapshot): with the knowledge of sync #1 the database answered revision
 `1088096854`, valid `[2022-05-16 05:00:53, ∞)`; today it answers `1145344668`, valid from
 `2023-03-18 17:12:30`. Both answers were correct *at their time*.
 
@@ -588,6 +605,8 @@ compared and say so.
 ### What it looks like
 
 All screenshots are of the real dataset (`docs/screenshots/`, captured from the running app with headless Chrome).
+They show the full 196-article dataset. With the offline snapshot (12 articles) the article pages look the same,
+but the home page figures are smaller.
 
 | | |
 |---|---|
@@ -640,6 +659,56 @@ Median latencies; every layout returned identical answers. Read this as:
 * **Too fine is costly:** 64 monthly partitions quadrupled the file size (each partition allocates its own
   extents) and made `ALL` and point-in-time point lookups slightly slower, for marginally better pruning. Yearly is the
   better default here.
+
+### 9.1 Backups: the history travels only with `--dump-history`
+
+Partitioning keeps history manageable *inside* one server. The other operational question is whether the history
+survives a backup, a restore, or a move to another server. It is server state, not rows the application wrote, so the
+answer depends on the backup tool and on server settings. This repository tests it, and uses the result to ship
+its demo data.
+
+```bash
+# keeps every row version with its original row_start / row_end
+mariadb-dump --dump-history --single-transaction wiki_time_machine > backup.sql
+# restore: the dump itself sets system_versioning_insert_history = 1 around each table's INSERTs
+mariadb wiki_time_machine < backup.sql
+```
+
+What happens, on MariaDB 13.0.2 ([details and the full table in `docs/mariadb-13-findings.md`](docs/mariadb-13-findings.md#backup-and-restore-of-history-mariadb-dump---dump-history)):
+
+| Backup / restore | Result | How it is shown |
+|---|---|---|
+| `--dump-history`, restore into an empty database | **identical**: same row count and checksum over all columns, `FOR SYSTEM_TIME ALL`, for each of the 4 versioned tables. `PERIOD`s, `WITHOUT OVERLAPS` and `SYSTEM_TIME` partitions come back too. | `tests/integration/snapshot.test.js` |
+| plain `mariadb-dump` (no flag) | current rows only, all re-stamped `row_start` = restore time. `AS OF` the past returns nothing. No warning. | same test |
+| `--dump-history` on a transaction-precise table | refused (exit code 6), no dump at all | same test |
+| restore under `secure_timestamp = SUPER` / `REPLICATION` | only with `SUPER` or `BINLOG REPLAY` (root has them) | `npm run experiment:dump-history`, run in CI |
+| restore under `secure_timestamp = YES` | **impossible, even for root** (error 1290), and the tables created before the failure stay behind | same script |
+
+So, for anyone running system-versioned tables in production:
+
+* a default nightly `mariadb-dump` produces a backup that restores **without any history**;
+* the hardened setting that protects an audit trail from a forged clock (`secure_timestamp = YES`, finding 13)
+  also blocks restoring it. Restoring means starting the server temporarily with `SUPER` or `REPLICATION`, from
+  an account with `BINLOG REPLAY`. That belongs in the runbook before it is needed;
+* don't trust the restore's exit code alone. Compare the restored database with what was dumped.
+
+**The offline demo is built on this.** `data/snapshot/demo.sql.gz` (4.8 MB) is a `--dump-history` dump of the demo set
+plus the two articles this README's worked examples use (*Thermochemistry*, *Albert Einstein*), ingested in one run:
+12 articles, 2,907 revisions, 6,122 row versions of which 2,991 are system history. `data/snapshot/demo.json`
+records its fingerprint: row count and checksum of every table, history included.
+
+```bash
+npm run demo -- --offline                     # no Wikipedia access: restore the snapshot instead of ingesting
+npm run snapshot -- --load [--replace]        # restore + verify (refuses to overwrite existing revisions without --replace)
+npm run snapshot -- --create                  # re-pin the snapshot from the current database
+npm run experiment:dump-history               # the secure_timestamp table above, in throw-away containers (~30 s)
+```
+
+`--load` drops the target database's tables first, restores the dump, recomputes the fingerprint
+([`src/snapshot/fingerprint.js`](src/snapshot/fingerprint.js)) and fails unless every table, system history included,
+is identical. So the history the time machine shows offline is the one MariaDB recorded, not a copy made by the
+application. The client tools run inside the MariaDB container ([`src/snapshot/dump.js`](src/snapshot/dump.js)), so
+nothing has to be installed on the host.
 
 ---
 
@@ -754,21 +823,26 @@ MariaDB 13.0.2 container (separate database `wiki_time_machine_test`, reset from
 *external* MediaWiki API is replaced by a deterministic fake (`tests/fixtures/fakeWikipedia.js`). MariaDB's
 temporal semantics are never mocked.
 
-Latest run (`npm test`, MariaDB 13.0.2): **115 tests, 115 passed**: 48 unit, 59 integration, 8 end-to-end.
+Latest run (`npm test`, MariaDB 13.0.2): **135 tests, 135 passed**: 56 unit, 71 integration, 8 end-to-end.
 
 **Coverage** (`npm run test:coverage`, Node's built-in coverage over all three suites, `tests/` excluded):
-**95.8 % of lines**, 80.1 % of branches, 91.5 % of functions. The command fails below 90 % of lines.
+**95.7 % of lines**, 81.4 % of branches, 92.3 % of functions. The command fails below 90 % of lines. Node only counts
+modules that the tests load. Command-line entry points that only start other code are not counted:
+`src/server.js`, `scripts/demo.js`, `ingest.js`, `replay-mirror.js`, `validate.js`, `resolve-articles.js`,
+`setup-env.js`, `wait-for-db.js`, `explore-temporal.js`. The benchmark harness *is* counted: it runs end to end on
+the fixture dataset (`tests/integration/benchmark.test.js`).
 **Lint:** `npm run lint` (ESLint 9, recommended rules plus `eqeqeq`, `no-var`, `prefer-const`) reports 0 problems.
 
 **Continuous integration** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint, the three suites and
 the coverage gate on every push and pull request, starting MariaDB 13.0.2 exactly as a reader would
-(`docker compose up --wait db` with `db/init`, credentials generated by `npm run setup-env`), and builds the
+(`docker compose up --wait db` with `db/init`, credentials generated by `npm run setup-env`). It also re-runs the
+`secure_timestamp` restore experiment (`npm run experiment:dump-history`, fails if any outcome changes) and builds the
 application image.
 
 | Suite | What it covers |
 |---|---|
-| unit (`tests/unit`) | timestamp grammar and calendar validation, coverage boundaries, sync cutoffs, interval construction (half-open, same-second shadowing, middle insertion, invariant violations), title resolution (normalisation, redirects, cycles, missing, disambiguation, namespaces, duplicate ownership), diff hunks and word highlighting, configuration parsing, chunk compression and corruption detection, HTML sanitisation, API client retries/backoff/serialisation |
-| integration (`tests/integration`) | MariaDB version; system-versioned tables; `WITHOUT OVERLAPS`; implicit period check; `FOR PORTION OF` + history; `AS OF`/`BETWEEN`/`FROM…TO`/`ALL` boundaries; partition pruning; no-op-UPDATE history; FK/history interaction; ALTER restrictions; ingestion: yearly steps, same-second shadowing, baseline, articles created inside the window, deduplication, hidden content, **re-run idempotency, forced re-fetch, outage mid-run + restart, SHA-1 corruption, advisory lock, pagination, window extension**; replay agreement; service-level reconstruction of all edge cases in the specification; diff edge cases; bitemporal checkpoint view; every file in `sql/` executed as written with its documented results; every `npm run explore` claim (transaction-precise history, column exclusion, `system_versioning_asof`, `UPDATE … FOR PORTION OF`, `ADD/DROP SYSTEM VERSIONING`, `TRUNCATE`, same-timestamp DML) |
+| unit (`tests/unit`) | benchmark PRNG determinism and percentile definition, fingerprint comparison, timestamp grammar and calendar validation, coverage boundaries, sync cutoffs, interval construction (half-open, same-second shadowing, middle insertion, invariant violations), title resolution (normalisation, redirects, cycles, missing, disambiguation, namespaces, duplicate ownership), diff hunks and word highlighting, configuration parsing, chunk compression and corruption detection, HTML sanitisation, API client retries/backoff/serialisation |
+| integration (`tests/integration`) | MariaDB version; system-versioned tables; `WITHOUT OVERLAPS`; implicit period check; `FOR PORTION OF` + history; `AS OF`/`BETWEEN`/`FROM…TO`/`ALL` boundaries; partition pruning; no-op-UPDATE history; FK/history interaction; ALTER restrictions; ingestion: yearly steps, same-second shadowing, baseline, articles created inside the window, deduplication, hidden content, **re-run idempotency, forced re-fetch, outage mid-run + restart, SHA-1 corruption, advisory lock, pagination, window extension**; replay agreement; service-level reconstruction of all edge cases in the specification; diff edge cases; bitemporal checkpoint view; every file in `sql/` executed as written with its documented results; every `npm run explore` claim (transaction-precise history, column exclusion, `system_versioning_asof`, `UPDATE … FOR PORTION OF`, `ADD/DROP SYSTEM VERSIONING`, `TRUNCATE`, same-timestamp DML); **`mariadb-dump --dump-history`** round trip identical `FOR SYSTEM_TIME ALL`, plain dump loses history, transaction-precise tables refused, committed snapshot matches its fingerprint; **benchmark harness** at tiny scale (all lookup strategies agree, identical answers on every partition layout, the three retention methods remove the same rows, report complete, scratch tables dropped) |
 | e2e (`tests/e2e`) | app starts, health, article list + domain filter, historical article (HTML + JSON), diff, invalid/out-of-coverage dates, security headers and XSS fixture, history/temporal/about pages, read-only web account |
 
 `npm run validate` checks the live data and the schema: system versioning on the expected tables
@@ -791,7 +865,12 @@ Result on the full dataset (`npm run validate -- --sample-texts=1000 --sample-in
   so the few places that name a table or column dynamically (benchmark tables, catalogue columns, partitions)
   pass it through `ident()` in [`src/db/sql.js`](src/db/sql.js), which enforces a whitelist and a strict pattern and back-quotes it.
   Numbers that must appear in SQL text go through `boundedInt()` (unit-tested against injection strings). The web server connects with a
-  **SELECT-only** account (`wtm_web`): it can neither modify data nor purge history (e2e-tested).
+  **SELECT-only** account (`wtm_web`): it can neither modify data nor purge history (e2e-tested). The account is
+  created by `db/init` when `DB_WEB_PASSWORD` is set (`npm run setup-env` always sets it); without it the server falls
+  back to the read-write `DB_USER` and logs a warning at startup.
+* **Container initialisation** ([`db/init/00-create-databases.sh`](db/init/00-create-databases.sh)) cannot bind
+  parameters, so it validates every database and user name against `[A-Za-z0-9_]{1,64}` and escapes the web password
+  as an SQL string literal before it reaches the `CREATE USER` statement.
 * **Strict input validation** (ids, instants with real-calendar checks, ranges, modes, checkpoints) with 400/422
   responses and clear messages.
 * **XSS**: wikitext is untrusted input. Rendered HTML is sanitised with an allow-list (no scripts, handlers,
@@ -823,7 +902,6 @@ Result on the full dataset (`npm run validate -- --sample-texts=1000 --sample-in
 * `FOR SYSTEM_TIME` applied to a **view** (or to a subquery inside a view);
 * `PARTITION BY SYSTEM_TIME LIMIT n` (row-count rotation): only `INTERVAL … AUTO` is used and measured;
 * **subpartitions** of a `SYSTEM_TIME`-partitioned table;
-* exporting history with `mariadb-dump --dump-history` (`-H`) and restoring it;
 * **replication** of versioned tables (`secure_timestamp` on a replica, binlog behaviour of history rows);
 * the `DELETE HISTORY` **privilege** as a separate grant (the web account is simply SELECT-only).
 
@@ -860,14 +938,16 @@ Result on the full dataset (`npm run validate -- --sample-texts=1000 --sample-in
 ├── config/project.json          dataset window, API etiquette, limits (single source of truth)
 ├── data/articles.json           curated list (authoritative, unmodified)
 ├── data/articles.resolved.json  generated resolution manifest
+├── data/snapshot/               pinned demo set: mariadb-dump --dump-history (demo.sql.gz) + fingerprint (demo.json)
 ├── db/migrations/               001 core schema · 002 bitemporal article_history · 003 page_mirror
 ├── db/init/                     container init: test database, read-only web account
 ├── db/conf/time-machine.cnf     server settings (UTC, secure_timestamp, buffer pool)
 ├── sql/                         reusable temporal SQL: 6 runnable files, values asserted in CI
 ├── src/                         app.js, server.js, config/, db/, wikipedia/, temporal/, content/, ingestion/,
 │                                repositories/, services/, controllers/, routes/, middleware/, views/, public/,
-│                                validation/, benchmark/
-├── scripts/                     migrate, db-reset, wait-for-db, resolve-articles, ingest, replay-mirror, validate, benchmark
+│                                validation/, benchmark/, snapshot/
+├── scripts/                     migrate, db-reset, wait-for-db, resolve-articles, ingest, replay-mirror, validate, benchmark,
+│                                snapshot, experiment-dump-history.sh
 ├── tests/                       unit/, integration/, e2e/, fixtures/, helpers/
 ├── benchmarks/                  results/ (raw JSON), reports/ (generated Markdown)
 └── docs/                        temporal-model, mariadb-13-findings, partitioning, benchmarking, ingestion, architecture, requirement
@@ -877,12 +957,14 @@ Result on the full dataset (`npm run validate -- --sample-texts=1000 --sample-in
 
 ## 17. Team
 
-| Name            |
-| --------------- |
-| Zakaria Deraoui |
-| Alice Ragni     |
-| Xiyuan Zhang    |
-| Anara Yusifzada |
+| Name | Main contributions |
+| --- | --- |
+| **Xiyuan Zhang** | Project setup and configuration. Core bitemporal schema and migration runner (checksums, reset). MediaWiki API client, title resolution and article selection. Demo script (`npm run demo`), naive-import demonstration (option A), screenshots, architecture doc, CI pipeline, README. |
+| **Zakaria Deraoui** | Docker setup for MariaDB 13.0.2 and its temporal configuration. Temporal helpers (time parsing, validity timeline) and content chunking. Express app and web UI (article picker, as-of, history and diff pages), end-to-end tests. MariaDB 13 edge-case experiments (`npm run explore`) and findings, reusable `sql/` examples, licence. |
+| **Anara Yusifzada** | Revision ingestion pipeline and the `page_mirror` replay at Wikipedia time. Repositories and temporal queries (`AS OF` / `BETWEEN` / `ALL`), time-machine and diff services. Dataset validation, partitioning by `SYSTEM_TIME` and retention, benchmark harness and first full benchmark run, integration tests. |
+| **Alice Ragni** | First Wikipedia revision fetcher (Python prototype, later replaced by the Node.js client). Backup and restore of system history: the `mariadb-dump --dump-history` study (§9.1, findings D1–D6, `npm run experiment:dump-history`), the pinned demo snapshot with fingerprint verification, and the offline demo (`npm run demo -- --offline`). Tests for the benchmark harness, input hardening of the container init script. |
+
+Every contribution can be traced in the Git history (`git shortlog -sn`, `git log --author=…`).
 
 Built for the MariaDB student database projects at Constructor University (2026-09), area 3.
 

@@ -64,6 +64,7 @@ export function parseProjectConfig(raw) {
     temporal: Object.freeze({ logicalInfinity: raw.temporal?.logicalInfinity ?? '9999-12-31 23:59:59' }),
     diff: Object.freeze({ maxInputBytes: raw.diff?.maxInputBytes ?? 2_000_000 }),
     demo: Object.freeze({ articles: Object.freeze([...(raw.demo?.articles ?? [])]) }),
+    snapshot: Object.freeze({ articles: Object.freeze([...(raw.demo?.articles ?? []), ...(raw.snapshot?.extraArticles ?? [])]) }),
   });
 }
 

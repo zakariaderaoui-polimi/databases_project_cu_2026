@@ -21,6 +21,8 @@
     "replay-mirror": "node scripts/replay-mirror.js",
     "validate": "node scripts/validate.js",
     "benchmark": "node scripts/benchmark.js",
+    "snapshot": "node scripts/snapshot.js",
+    "experiment:dump-history": "bash scripts/experiment-dump-history.sh",
     "test": "npm run test:unit && npm run test:integration && npm run test:e2e",
     "test:unit": "node --test --test-concurrency=1 \"tests/unit/*.test.js\"",
     "test:integration": "node --test --test-concurrency=1 \"tests/integration/*.test.js\"",

@@ -29,6 +29,8 @@ temp/
 # Local database dumps
 *.sql.gz
 *.dump
+# ...except the pinned demo snapshot (npm run snapshot -- --create)
+!data/snapshot/demo.sql.gz
 
 # Raw API caches produced by ingestion (re-creatable)
 data/cache/

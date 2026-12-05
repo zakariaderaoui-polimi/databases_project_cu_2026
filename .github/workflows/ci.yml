@@ -52,6 +52,9 @@ jobs:
       - name: End-to-end tests (HTTP, read-only web account)
         run: npm run test:e2e
 
+      - name: Backup/restore findings D4-D5 (secure_timestamp modes, throw-away containers)
+        run: npm run experiment:dump-history
+
       - name: Coverage of all suites (fails below 90% of lines)
         run: npm run test:coverage
 
