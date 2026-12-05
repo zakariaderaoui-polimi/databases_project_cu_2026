@@ -5,6 +5,17 @@
 # account for the web server (least privilege: the web tier can never modify history).
 set -euo pipefail
 
+# The values below end up inside SQL text (a heredoc cannot bind parameters), so they are checked
+# first: names must be plain identifiers, and the password is escaped as an SQL string literal.
+for name in DB_TEST_NAME MARIADB_DATABASE MARIADB_USER DB_WEB_USER; do
+  value="${!name:-}"
+  if [ -n "$value" ] && ! [[ "$value" =~ ^[A-Za-z0-9_]{1,64}$ ]]; then
+    echo "00-create-databases.sh: $name must match [A-Za-z0-9_]{1,64}, got '$value'" >&2
+    exit 1
+  fi
+done
+sql_string() { local v="${1//\\/\\\\}"; printf '%s' "${v//\'/\'\'}"; }
+
 mariadb -uroot -p"${MARIADB_ROOT_PASSWORD}" <<SQL
 CREATE DATABASE IF NOT EXISTS \`${DB_TEST_NAME}\` CHARACTER SET utf8mb4;
 GRANT ALL PRIVILEGES ON \`${DB_TEST_NAME}\`.* TO '${MARIADB_USER}'@'%';
@@ -14,7 +25,7 @@ SQL
 
 if [ -n "${DB_WEB_PASSWORD:-}" ]; then
   mariadb -uroot -p"${MARIADB_ROOT_PASSWORD}" <<SQL
-CREATE USER IF NOT EXISTS '${DB_WEB_USER}'@'%' IDENTIFIED BY '${DB_WEB_PASSWORD}';
+CREATE USER IF NOT EXISTS '${DB_WEB_USER}'@'%' IDENTIFIED BY '$(sql_string "${DB_WEB_PASSWORD}")';
 GRANT SELECT ON \`${MARIADB_DATABASE}\`.* TO '${DB_WEB_USER}'@'%';
 GRANT SELECT ON \`${DB_TEST_NAME}\`.* TO '${DB_WEB_USER}'@'%';
 SQL

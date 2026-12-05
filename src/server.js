@@ -7,6 +7,9 @@ import { createLogger } from './lib/logger.js';
 const log = createLogger('server');
 const pool = createPool({ user: config.db.webUser, password: config.db.webPassword, connectionLimit: 10 });
 const app = createApp({ pool });
+if (config.db.webUser === config.db.user) {
+  log.warn('DB_WEB_PASSWORD is not set: the web server is using the read-write account. Set DB_WEB_PASSWORD (npm run setup-env does) for the SELECT-only account.', { dbUser: config.db.webUser });
+}
 
 const server = app.listen(config.http.port, () => {
   log.info(`Wikipedia Time Machine listening on http://localhost:${config.http.port}`, { dbUser: config.db.webUser, database: config.db.database });
