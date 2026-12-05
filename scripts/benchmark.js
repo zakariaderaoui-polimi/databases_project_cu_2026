@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// npm run benchmark [-- --suites=lookup,partition,storage --queries=2000 --reps=3 --scale=16 --keep-tables]
+// npm run benchmark [-- --suites=lookup,partition,storage --queries=2000 --reps=3 --scale=16 --keep-tables
+//                       --database=<name> --out-dir=<dir>]
 //
 // Executes real queries against the ingested dataset and writes
 //   benchmarks/results/<timestamp>.json   raw results (latency summaries, plans, counters, environment)
 //   benchmarks/reports/<timestamp>.md     human-readable report (also copied to benchmarks/reports/latest.md)
+// (--out-dir replaces benchmarks/; the integration test uses it with a tiny workload on the test database.)
 // Nothing in the report is typed in by hand.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,8 +42,9 @@ async function environment(conn) {
 
 export async function main(args = parseArgs()) {
   const suites = String(args.suites ?? 'lookup,partition,storage').split(',');
-  const conn = await createConnection();
-  const pool = createPool({ connectionLimit: 2 });
+  const database = args.database ? String(args.database) : config.db.database;
+  const conn = await createConnection({ database });
+  const pool = createPool({ database, connectionLimit: 2 });
   const started = Date.now();
   try {
     const out = { environment: await environment(conn), options: args, suites: {} };
@@ -64,8 +67,9 @@ export async function main(args = parseArgs()) {
     out.durationSeconds = (Date.now() - started) / 1000;
 
     const stamp = out.environment.timestamp.replace(/[:.]/g, '-');
-    const resultsDir = path.join(ROOT_DIR, 'benchmarks', 'results');
-    const reportsDir = path.join(ROOT_DIR, 'benchmarks', 'reports');
+    const outDir = args['out-dir'] ? path.resolve(String(args['out-dir'])) : path.join(ROOT_DIR, 'benchmarks');
+    const resultsDir = path.join(outDir, 'results');
+    const reportsDir = path.join(outDir, 'reports');
     fs.mkdirSync(resultsDir, { recursive: true });
     fs.mkdirSync(reportsDir, { recursive: true });
     const jsonPath = path.join(resultsDir, `${stamp}.json`);
@@ -73,7 +77,8 @@ export async function main(args = parseArgs()) {
     const md = renderReport(out, path.relative(reportsDir, jsonPath));
     fs.writeFileSync(path.join(reportsDir, `${stamp}.md`), md);
     fs.writeFileSync(path.join(reportsDir, 'latest.md'), md);
-    log.info('benchmark finished', { seconds: out.durationSeconds, json: path.relative(ROOT_DIR, jsonPath), report: 'benchmarks/reports/latest.md' });
+    log.info('benchmark finished', { seconds: out.durationSeconds, json: path.relative(ROOT_DIR, jsonPath), report: path.relative(ROOT_DIR, path.join(reportsDir, 'latest.md')) });
+    return { out, jsonPath, reportPath: path.join(reportsDir, 'latest.md') };
   } finally {
     await conn.query('SET timestamp = DEFAULT').catch(() => {});
     await conn.end();
